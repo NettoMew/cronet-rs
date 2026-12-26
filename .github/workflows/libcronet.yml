@@ -227,7 +227,8 @@ jobs:
           path: ~/AppData/Local/Mozilla/sccache
           key: sccache-${{ matrix.triple }}-${{ hashFiles('naiveproxy/CHROMIUM_VERSION') }}-${{ github.run_id }}
           restore-keys: sccache-${{ matrix.triple }}-${{ hashFiles('naiveproxy/CHROMIUM_VERSION') }}-
-      - run: choco install ninja --no-progress
+      # get-clang.sh unpacks gn with unzip, which the runner image no longer ships.
+      - run: choco install ninja unzip --no-progress
       # get-clang.sh installs sccache in ~/.cargo/bin.
       - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - run: cargo xtask build --target ${{ matrix.triple }}
