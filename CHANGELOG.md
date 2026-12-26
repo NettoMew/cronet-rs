@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
+
+### Fixed
+
+- The prebuilt libraries now target macOS 12.0 and iOS 15.0 on devices and
+  simulators. tvOS stays at 18.0. `cargo xtask package` rejects an Apple
+  prelinked object with the wrong platform or a higher minimum OS version.
+- iOS builds use Chromium's app extension configuration so critical tasks
+  no longer call `UIApplication.sharedApplication` for background time.
+
+## 0.4.0
 
 ### Documentation
 

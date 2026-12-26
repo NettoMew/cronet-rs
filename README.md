@@ -19,7 +19,7 @@ demand.
 
 ```toml
 [dependencies]
-cronet = { git = "https://github.com/NettoMew/cronet-rs", tag = "v0.3.0", features = ["tokio", "http"] }
+cronet = { git = "https://github.com/NettoMew/cronet-rs", tag = "v0.4.1", features = ["tokio", "http"] }
 ```
 
 | feature | adds |
@@ -258,9 +258,13 @@ targets below (the release workflow builds with `targets: all`).
 | Linux (glibc) | `x86_64`, `i686`, `aarch64`, `armv7` (`gnueabihf`), `riscv64gc`, `loongarch64`, `mipsel`, `mips64el` (`gnuabi64`) |
 | Linux (musl, static) | `x86_64`, `i686`, `aarch64`, `armv7` (`musleabihf`), `mipsel`, `riscv64gc`, `loongarch64` |
 | Windows (DLL) | `x86_64`, `i686`, `aarch64` |
-| macOS | `x86_64`, `aarch64` |
-| iOS, tvOS | `aarch64`, and the `aarch64` and `x86_64` simulators |
+| macOS 12.0+ | `x86_64`, `aarch64` |
+| iOS 15.0+, tvOS 18.0+ | `aarch64`, and the `aarch64` and `x86_64` simulators |
 | Android | `aarch64`, `x86_64`, `armv7`, `i686` |
+
+The iOS archives use Chromium's app extension build. Apps and extensions
+can link the same library. In both, Cronet runs critical tasks without
+asking `UIApplication` for extra background time.
 
 Then either:
 
