@@ -462,6 +462,45 @@ fn apple_build_version(otool: &str) -> Result<(&'static str, String, String)> {
     Ok((platform, minos, sdk))
 }
 
+/// Checks what `ld -r` actually wrote, independently of the input probe.
+fn verify_apple_build_version(target: &Target, otool: &str) -> Result<()> {
+    let (platform, minos, _) = apple_build_version(otool)?;
+    let simulator = target.gn_arg("target_environment") == Some("simulator");
+    let (expected, limit) = match (target.gn_arg("target_os"), target.gn_arg("target_platform")) {
+        (Some("mac"), _) => ("macos", target.gn_arg("mac_deployment_target")),
+        // tvOS uses Chromium's default for non-Blink builds.
+        (Some("ios"), Some("tvos")) => (if simulator { "tvos-simulator" } else { "tvos" }, Some("18.0")),
+        (Some("ios"), _) => (
+            if simulator { "ios-simulator" } else { "ios" },
+            target.gn_arg("ios_deployment_target"),
+        ),
+        _ => bail!("unsupported Apple target {target}"),
+    };
+    let limit = limit.with_context(|| format!("missing deployment target for {target}"))?;
+    if platform != expected {
+        bail!("{target}: prelinked platform is {platform}, expected {expected}");
+    }
+    if apple_version(&minos)? > apple_version(limit)? {
+        bail!("{target}: prelinked minos {minos} exceeds deployment target {limit}");
+    }
+    Ok(())
+}
+
+fn apple_version(version: &str) -> Result<[u16; 3]> {
+    let mut parts = version.split('.');
+    let mut numbers = [0; 3];
+    for number in &mut numbers {
+        let Some(part) = parts.next() else { break };
+        *number = part
+            .parse()
+            .with_context(|| format!("invalid Apple version {version:?}"))?;
+    }
+    if parts.next().is_some() {
+        bail!("invalid Apple version {version:?}");
+    }
+    Ok(numbers)
+}
+
 /// Mach-O 64-bit little-endian header constants (`<mach-o/loader.h>`).
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const MH_OBJECT: u32 = 0x1;
@@ -687,6 +726,12 @@ fn prelink_apple(target: &Target, archive: &Path, scratch: &Path, to: &Path) -> 
             "{} lost MH_SUBSECTIONS_VIA_SYMBOLS during `ld -r`; downstream -dead_strip would break",
             object.display()
         );
+    }
+
+    let headers = output(Command::new("xcrun").args(["otool", "-l"]).arg(&object))?;
+    if let Err(err) = verify_apple_build_version(target, &headers) {
+        let _ = fs::remove_file(&object);
+        return Err(err);
     }
 
     let _ = fs::remove_file(to);
@@ -934,12 +979,41 @@ Load command 0
         );
     }
 
+    #[test]
+    fn prelinked_apple_deployment_targets() {
+        for (triple, platform, minos, too_new) in [
+            ("aarch64-apple-darwin", "macos", "12.0", "13.0"),
+            ("x86_64-apple-darwin", "1", "11.6.1", "12.0.1"),
+            ("aarch64-apple-ios", "ios", "15.0.0", "18.0"),
+            ("aarch64-apple-ios-sim", "7", "15.0", "15.1"),
+            ("x86_64-apple-ios", "iossimulator", "14.5", "15.10"),
+            ("aarch64-apple-tvos", "3", "18.0", "18.1"),
+            ("aarch64-apple-tvos-sim", "tvossimulator", "18.0", "19.0"),
+            ("x86_64-apple-tvos", "8", "18.0.0", "18.0.1"),
+        ] {
+            let target = Target::find(triple).unwrap();
+            let check = |version: &str| {
+                verify_apple_build_version(
+                    target,
+                    &format!("cmd LC_BUILD_VERSION\n platform {platform}\n minos {version}\n sdk 26.5\n"),
+                )
+            };
+            check(minos).unwrap();
+            let error = check(too_new).unwrap_err().to_string();
+            assert!(error.contains(triple) && error.contains(too_new), "{error}");
+            assert!(check("15.x").is_err());
+        }
+        let ios = Target::find("aarch64-apple-ios").unwrap();
+        assert!(verify_apple_build_version(ios, "cmd LC_SYMTAB").is_err());
+        assert!(verify_apple_build_version(ios, "cmd LC_BUILD_VERSION\n platform 7\n minos 15.0").is_err());
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn prelink_apple_hides_internal_symbols_and_drops_cxa_personality() {
         let cases = [
-            ("aarch64-apple-darwin", "macosx", "arm64-apple-macos13.0", "arm64"),
-            ("x86_64-apple-darwin", "macosx", "x86_64-apple-macos13.0", "x86_64"),
+            ("aarch64-apple-darwin", "macosx", "arm64-apple-macos12.0", "arm64"),
+            ("x86_64-apple-darwin", "macosx", "x86_64-apple-macos12.0", "x86_64"),
             ("aarch64-apple-ios", "iphoneos", "arm64-apple-ios15.0", "arm64"),
             (
                 "aarch64-apple-ios-sim",
@@ -953,17 +1027,17 @@ Load command 0
                 "x86_64-apple-ios15.0-simulator",
                 "x86_64",
             ),
-            ("aarch64-apple-tvos", "appletvos", "arm64-apple-tvos15.0", "arm64"),
+            ("aarch64-apple-tvos", "appletvos", "arm64-apple-tvos18.0", "arm64"),
             (
                 "aarch64-apple-tvos-sim",
                 "appletvsimulator",
-                "arm64-apple-tvos15.0-simulator",
+                "arm64-apple-tvos18.0-simulator",
                 "arm64",
             ),
             (
                 "x86_64-apple-tvos",
                 "appletvsimulator",
-                "x86_64-apple-tvos15.0-simulator",
+                "x86_64-apple-tvos18.0-simulator",
                 "x86_64",
             ),
         ];
@@ -1066,6 +1140,11 @@ Load command 0
 
             prelink_apple(target, &raw, &dir, &out).unwrap();
             verify_macho_archive_subsections_via_symbols(&out, &out).unwrap();
+            let minos = |path: &Path| {
+                let headers = output(Command::new("xcrun").args(["otool", "-l"]).arg(path)).unwrap();
+                apple_build_version(&headers).unwrap().1
+            };
+            assert_eq!(minos(&out), minos(&dir.join("api.o")), "{triple}");
 
             let globals_list = fs::read_to_string(dir.join("libcronet_globals.txt")).unwrap();
             assert_eq!(

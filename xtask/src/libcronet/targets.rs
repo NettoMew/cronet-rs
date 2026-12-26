@@ -33,6 +33,20 @@ macro_rules! openwrt_static {
     };
 }
 
+macro_rules! macos {
+    ($gn:literal) => {
+        concat!($gn, r#" mac_deployment_target="12.0" mac_min_system_version="12.0""#)
+    };
+}
+
+// The same archive links into apps and extensions. Chromium's extension
+// build runs critical tasks without asking UIApplication for background time.
+macro_rules! ios {
+    ($gn:literal) => {
+        concat!($gn, r#" ios_deployment_target="15.0" ios_is_app_extension=true"#)
+    };
+}
+
 pub(crate) const TARGETS: &[Target] = &[
     // Linux, against Debian sysroots.
     linux(
@@ -125,8 +139,8 @@ pub(crate) const TARGETS: &[Target] = &[
     other("i686-pc-windows-msvc", r#"target_os="win" target_cpu="x86""#),
     other("aarch64-pc-windows-msvc", r#"target_os="win" target_cpu="arm64""#),
     // macOS.
-    other("x86_64-apple-darwin", r#"target_os="mac" target_cpu="x64""#),
-    other("aarch64-apple-darwin", r#"target_os="mac" target_cpu="arm64""#),
+    other("x86_64-apple-darwin", macos!(r#"target_os="mac" target_cpu="x64""#)),
+    other("aarch64-apple-darwin", macos!(r#"target_os="mac" target_cpu="arm64""#)),
     // Android.
     other("aarch64-linux-android", r#"target_os="android" target_cpu="arm64""#),
     other("x86_64-linux-android", r#"target_os="android" target_cpu="x64""#),
@@ -135,15 +149,15 @@ pub(crate) const TARGETS: &[Target] = &[
     // iOS and tvOS.
     other(
         "aarch64-apple-ios",
-        r#"target_os="ios" target_cpu="arm64" target_environment="device""#,
+        ios!(r#"target_os="ios" target_cpu="arm64" target_environment="device""#),
     ),
     other(
         "aarch64-apple-ios-sim",
-        r#"target_os="ios" target_cpu="arm64" target_environment="simulator""#,
+        ios!(r#"target_os="ios" target_cpu="arm64" target_environment="simulator""#),
     ),
     other(
         "x86_64-apple-ios",
-        r#"target_os="ios" target_cpu="x64" target_environment="simulator""#,
+        ios!(r#"target_os="ios" target_cpu="x64" target_environment="simulator""#),
     ),
     other(
         "aarch64-apple-tvos",
@@ -269,6 +283,23 @@ mod tests {
                 target.gn_arg("target_os") == Some("openwrt"),
                 "{target}"
             );
+        }
+    }
+
+    #[test]
+    fn apple_deployment_targets() {
+        for target in TARGETS.iter().filter(|target| target.apple()) {
+            let mac = target.triple.ends_with("-darwin");
+            let ios = target.triple.contains("-apple-ios");
+            for arg in ["mac_deployment_target", "mac_min_system_version"] {
+                assert_eq!(target.gn_arg(arg), mac.then_some("12.0"), "{target}: {arg}");
+            }
+            assert_eq!(
+                target.gn_arg("ios_deployment_target"),
+                ios.then_some("15.0"),
+                "{target}"
+            );
+            assert_eq!(target.gn.contains("ios_is_app_extension=true"), ios, "{target}");
         }
     }
 
